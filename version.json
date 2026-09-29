@@ -1,5 +1,5 @@
 {
-  "latest_version": "1.0.7",
+  "latest_version": "1.0.8",
   "download_url": "https://github.com/DYK1323/bufs_editor/releases/latest",
-  "notes": "표 셀 개인정보마스킹 기능 추가, 기타 도구 배치 정리"
+  "notes": "한글 COM 창 연결/포커스 안정화, 파일 삽입 파라미터 설정 보강"
 }

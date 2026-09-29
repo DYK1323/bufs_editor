@@ -207,7 +207,8 @@ TABLE_SETTINGS_FILE = CONFIG_ROOT / "table-settings.json"
 UPDATE_SETTINGS_FILE = CONFIG_ROOT / "update-settings.json"
 SPECIAL_CHARS_FILE = CONFIG_ROOT / "special-chars.json"
 LAST_HWP_CONNECTION_LOG: list[str] = []
-APP_VERSION = "1.0.7"
+HWP_TARGET_HWND: int | None = None
+APP_VERSION = "1.0.8"
 APP_NAME = "BUFS-HWP-Editor"
 TITLE_NUMBER_BOX_MARKER = "{{bufs_title}}"
 TITLE_NUMBER_BOX_MARKER_SEPARATOR = "::"
@@ -2993,13 +2994,14 @@ def find_inline_rule_ranges_for_style_set(
 
 def connect_hwp():
     global LAST_HWP_CONNECTION_LOG
+    global HWP_TARGET_HWND
     LAST_HWP_CONNECTION_LOG = []
     if win32com is None or pythoncom is None:
         raise RuntimeError("pywin32(win32com)가 설치되어 있지 않습니다.")
 
     candidates = list_hwp_candidates()
     if candidates:
-        candidates.sort(key=lambda item: item.score, reverse=True)
+        candidates.sort(key=lambda item: (item.visible, item.score), reverse=True)
         for item in candidates[:8]:
             LAST_HWP_CONNECTION_LOG.append(
                 "[hwp-candidate] "
@@ -3007,19 +3009,61 @@ def connect_hwp():
                 f"windows={item.windows}, path={item.path or '(없음)'}, rot={item.display_name}"
             )
         chosen = candidates[0]
+        before = {hwnd for hwnd, _title in list_visible_window_titles()}
+        if not chosen.visible:
+            LAST_HWP_CONNECTION_LOG.append(
+                "[hwp-window] 선택된 COM 인스턴스가 숨겨져 있어 창을 표시합니다."
+            )
+            try:
+                for index in range(int(chosen.hwp.XHwpWindows.Count)):
+                    chosen.hwp.XHwpWindows.Item(index).Visible = True
+            except Exception as exc:
+                raise RuntimeError(
+                    "연결된 한글 COM 창을 표시하지 못했습니다. 한글을 다시 실행한 뒤 재시도하세요."
+                ) from exc
+        new_windows = [
+            (hwnd, title)
+            for hwnd, title in list_visible_window_titles()
+            if hwnd not in before and "한글" in title
+        ]
+        if len(new_windows) == 1:
+            HWP_TARGET_HWND = new_windows[0][0]
+            LAST_HWP_CONNECTION_LOG.append(
+                f"[hwp-window] COM 창 식별: hwnd={HWP_TARGET_HWND}, title={new_windows[0][1]}"
+            )
         LAST_HWP_CONNECTION_LOG.append(
-            f"[hwp-selected] {chosen.display_name} / visible={chosen.visible} / path={chosen.path or '(없음)'}"
+            f"[hwp-selected] {chosen.display_name} / visible={chosen.visible or bool(new_windows)} / path={chosen.path or '(없음)'}"
         )
         return chosen.hwp
 
     try:
         hwp = win32com.client.GetActiveObject("HWPFrame.HwpObject")
         LAST_HWP_CONNECTION_LOG.append("[hwp-fallback] GetActiveObject 사용")
+        expose_hwp_window(hwp)
         return hwp
     except Exception:
         hwp = win32com.client.Dispatch("HWPFrame.HwpObject")
         LAST_HWP_CONNECTION_LOG.append("[hwp-fallback] 새 HwpObject Dispatch")
+        expose_hwp_window(hwp)
         return hwp
+
+
+def expose_hwp_window(hwp) -> None:
+    global HWP_TARGET_HWND
+    before = {hwnd for hwnd, _title in list_visible_window_titles()}
+    windows = hwp.XHwpWindows
+    for index in range(int(windows.Count)):
+        windows.Item(index).Visible = True
+    new_windows = [
+        (hwnd, title)
+        for hwnd, title in list_visible_window_titles()
+        if hwnd not in before and "한글" in title
+    ]
+    if len(new_windows) == 1:
+        HWP_TARGET_HWND = new_windows[0][0]
+        LAST_HWP_CONNECTION_LOG.append(
+            f"[hwp-window] COM 창 표시 및 식별: hwnd={HWP_TARGET_HWND}, title={new_windows[0][1]}"
+        )
 
 
 def safe_str(value) -> str:
@@ -8437,19 +8481,24 @@ class MvpApp(tk.Tk):
     def insert_file_at_cursor(self, path: Path, *, keep_section: int = 0) -> bool:
         option = self.hwp.HParameterSet.HInsertFile
         self.hwp.HAction.GetDefault("InsertFile", option.HSet)
-        try:
-            option.filename = str(path)
-        except Exception:
-            pass
-        try:
-            option.Filename = str(path)
-        except Exception:
-            pass
-        option.KeepSection = keep_section
-        option.KeepCharshape = 1
-        option.KeepParashape = 1
-        option.KeepStyle = 1
-        return bool(self.hwp.HAction.Execute("InsertFile", option.HSet))
+        path_text = str(path)
+        filename_ok = False
+        for item in ("filename", "Filename", "FileName"):
+            filename_ok = self.set_parameter_item(option, item, path_text, "insert-file") or filename_ok
+        for item, value in (
+            ("KeepSection", keep_section),
+            ("KeepCharshape", 1),
+            ("KeepParashape", 1),
+            ("KeepStyle", 1),
+        ):
+            self.set_parameter_item(option, item, value, "insert-file")
+        result = self.hwp.HAction.Execute("InsertFile", option.HSet)
+        ok = result is not False and result != 0
+        self.debug(
+            f"[insert-file] path={path_text!r}, filename_set={filename_ok}, "
+            f"KeepSection={keep_section}, result={result!r}, ok={ok}"
+        )
+        return ok
 
     def table_creation_parameter_set(self):
         for name in ("HTableCreation", "TableCreation"):
@@ -9791,10 +9840,26 @@ class MvpApp(tk.Tk):
         if win32gui is None:
             return False
 
+        if HWP_TARGET_HWND is not None:
+            try:
+                if win32gui.IsWindow(HWP_TARGET_HWND) and win32gui.IsWindowVisible(HWP_TARGET_HWND):
+                    title = win32gui.GetWindowText(HWP_TARGET_HWND) or ""
+                    if win32gui.IsIconic(HWP_TARGET_HWND):
+                        win32gui.ShowWindow(
+                            HWP_TARGET_HWND,
+                            win32con.SW_RESTORE if win32con is not None else 9,
+                        )
+                    win32gui.SetForegroundWindow(HWP_TARGET_HWND)
+                    self.debug(f"[hwp-focus] 연결된 COM 창 활성화: {title} (hwnd={HWP_TARGET_HWND})")
+                    return True
+            except Exception as exc:
+                self.debug(f"[hwp-focus] 연결된 COM 창 활성화 실패: {type(exc).__name__}: {exc}")
+
         path = self.get_current_hwp_path()
-        names: list[str] = []
-        if path is not None:
-            names.extend([path.name, path.stem])
+        if path is None:
+            self.debug("[hwp-focus] COM 문서 경로가 없어 대상 한글 창을 안전하게 특정할 수 없음")
+            return False
+        names = [path.name, path.stem]
 
         candidates: list[tuple[int, str, int]] = []
         for hwnd, title in list_visible_window_titles():
@@ -9810,6 +9875,7 @@ class MvpApp(tk.Tk):
             candidates.append((hwnd, title, score))
 
         if not candidates:
+            self.debug(f"[hwp-focus] COM 문서와 경로가 일치하는 한글 창 없음: {path}")
             return False
 
         hwnd, title, _score = sorted(candidates, key=lambda item: item[2], reverse=True)[0]

@@ -1,16 +1,17 @@
-# BUFS HWP Editor v1.0.6
+# BUFS HWP Editor v1.0.8
 
-Release date: 2026-08-13
+Release date: 2026-09-29
 
 ## 주요 업데이트
 
-- 일반 문단 `일괄처리` 시작 시 대제목 번호박스 검사를 위해 문서 전체 HWPML을 먼저 읽던 동작을 제거해 시작 지연을 줄였습니다.
-- 대제목 번호박스 후속 번호 경고는 실제 번호박스 규칙이 처리되는 경우에만 확인하도록 조정했습니다.
-- 새 앱 아이콘을 창 아이콘과 PyInstaller 실행 파일 아이콘에 적용했습니다.
+- 한글 COM 연결 시 보이는 한글 창을 우선 선택하고, 숨겨진 COM 창은 표시한 뒤 대상 창을 기록하도록 개선했습니다.
+- 문서 경로만으로 창을 특정할 수 없을 때 다른 한글 창을 잘못 활성화하지 않도록 포커스 로직을 보강했습니다.
+- HWP `InsertFile` 실행 시 파일명과 유지 옵션을 파라미터셋에 명시적으로 설정해 템플릿 삽입 안정성을 높였습니다.
+- 증빙 양식 템플릿을 최신 상태로 갱신했습니다.
 
 ## 설치 방법
 
-1. 아래 배포 파일에서 `BUFS-HWP-Editor-v1.0.6.zip`을 다운로드합니다.
+1. 아래 배포 파일에서 `BUFS-HWP-Editor-v1.0.8.zip`을 다운로드합니다.
 2. ZIP 파일의 압축을 원하는 위치에 풉니다.
 3. 압축을 푼 `BUFS-HWP-Editor` 폴더 안의 `BUFS-HWP-Editor.exe`를 실행합니다.
 4. 바로가기가 필요하면 같은 폴더의 `install-shortcut.ps1`을 PowerShell에서 실행합니다.
@@ -37,11 +38,10 @@ Python 설치는 필요하지 않습니다. 배포 ZIP 안에 실행에 필요�
 
 ## 검증
 
-- 일괄처리 관련 단위 테스트로 일반 문단 처리와 표 셀 처리의 회귀 여부를 확인했습니다.
-- 앱 아이콘 `.ico` 파일이 Pillow와 Tk `iconbitmap`에서 정상 로드되는지 확인했습니다.
-- v1.0.6 릴리즈 빌드는 `build-release.ps1`로 생성합니다.
+- `bufs\.venv\Scripts\python.exe -m unittest bufs.tests.test_cell_matrix_transforms`
+- `.\build-release.ps1`
 
 ## 배포 파일
 
-- `dist/BUFS-HWP-Editor-v1.0.6.zip`
-- `dist/BUFS-HWP-Editor-v1.0.6.zip.sha256`
+- `dist/BUFS-HWP-Editor-v1.0.8.zip`
+- `dist/BUFS-HWP-Editor-v1.0.8.zip.sha256`

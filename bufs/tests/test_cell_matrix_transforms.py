@@ -933,6 +933,45 @@ class CellMatrixTransformTests(unittest.TestCase):
             self.assertEqual(commands, [])
             self.assertEqual(inserted, [(template_path, 0)])
 
+    def test_insert_file_at_cursor_sets_filename_through_hset(self) -> None:
+        class FakeInsertFileOption:
+            def __init__(self) -> None:
+                self.items: dict[str, object] = {}
+                self.HSet = self
+
+            def SetItem(self, item: str, value: object) -> None:
+                self.items[item] = value
+
+        class FakeAction:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, object]] = []
+
+            def GetDefault(self, action: str, hset: object) -> bool:
+                self.calls.append((f"default:{action}", hset))
+                return True
+
+            def Execute(self, action: str, hset: object) -> bool:
+                self.calls.append((f"execute:{action}", hset))
+                return True
+
+        option = FakeInsertFileOption()
+        action = FakeAction()
+        app = object.__new__(MvpApp)
+        app.hwp = type("FakeHwp", (), {"HParameterSet": type("Sets", (), {"HInsertFile": option})(), "HAction": action})()
+        app.debug = lambda _message: None
+
+        ok = app.insert_file_at_cursor(Path("report.hwpx"), keep_section=0)
+
+        self.assertTrue(ok)
+        self.assertEqual(option.items["filename"], "report.hwpx")
+        self.assertEqual(option.items["Filename"], "report.hwpx")
+        self.assertEqual(option.items["FileName"], "report.hwpx")
+        self.assertEqual(option.items["KeepSection"], 0)
+        self.assertEqual(option.items["KeepCharshape"], 1)
+        self.assertEqual(option.items["KeepParashape"], 1)
+        self.assertEqual(option.items["KeepStyle"], 1)
+        self.assertEqual(action.calls, [("default:InsertFile", option), ("execute:InsertFile", option)])
+
     def test_insert_general_report_template_stops_before_parsing_when_hwp_is_unavailable(self) -> None:
         app = object.__new__(MvpApp)
         app.ensure_hwp = lambda: False

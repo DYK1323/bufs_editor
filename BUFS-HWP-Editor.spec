@@ -2,15 +2,14 @@
 from PyInstaller.utils.hooks import collect_submodules
 
 hiddenimports = ['pythoncom', 'pywintypes', 'win32timezone']
-hiddenimports += ['fitz', 'PIL', 'PIL.Image']
 hiddenimports += collect_submodules('win32com')
 
 
 a = Analysis(
-    ['bufs\\hwp_style_mvp.py'],
+    ['D:\\기획_업무폴더\\bufs_editor\\bufs\\hwp_style_mvp.py'],
     pathex=[],
     binaries=[],
-    datas=[('bufs\\style-sets.json', 'bufs'), ('bufs\\table-settings.json', 'bufs'), ('bufs\\update-settings.json', 'bufs'), ('bufs\\style-order.json', 'bufs'), ('bufs\\templates', 'bufs\\templates'), ('bufs\\icons', 'bufs\\icons'), ('bufs\\logos', 'bufs\\logos')],
+    datas=[('D:\\기획_업무폴더\\bufs_editor\\bufs\\style-sets.json', 'bufs'), ('D:\\기획_업무폴더\\bufs_editor\\bufs\\table-settings.json', 'bufs'), ('D:\\기획_업무폴더\\bufs_editor\\bufs\\update-settings.json', 'bufs'), ('D:\\기획_업무폴더\\bufs_editor\\bufs\\style-order.json', 'bufs'), ('D:\\기획_업무폴더\\bufs_editor\\bufs\\templates', 'bufs\\templates'), ('D:\\기획_업무폴더\\bufs_editor\\bufs\\icons', 'bufs\\icons'), ('D:\\기획_업무폴더\\bufs_editor\\bufs\\logos', 'bufs\\logos')],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -37,7 +36,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='bufs\\icons\\app.ico',
+    icon=['D:\\기획_업무폴더\\bufs_editor\\bufs\\icons\\app.ico'],
 )
 coll = COLLECT(
     exe,
