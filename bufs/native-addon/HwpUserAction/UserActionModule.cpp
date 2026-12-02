@@ -30,6 +30,8 @@ CUserActionModule::CUserActionModule(void)
 	m_hToolBarBitmapLarge		= (HBITMAP)::LoadImage(AfxGetResourceHandle(), MAKEINTRESOURCE(IDB_TOOLBAR_LARGE), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
 
 	m_hToolBarBitmapLargeInactive = (HBITMAP)::LoadImage(AfxGetResourceHandle(), MAKEINTRESOURCE(IDB_TOOLBAR_LARGE_INACTIVE), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+	m_hBatchWand = (HBITMAP)::LoadImage(AfxGetResourceHandle(), MAKEINTRESOURCE(IDB_BATCH_WAND), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+	m_hBatchWandInactive = (HBITMAP)::LoadImage(AfxGetResourceHandle(), MAKEINTRESOURCE(IDB_BATCH_WAND_INACTIVE), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
 
 }
 
@@ -38,6 +40,8 @@ CUserActionModule::CUserActionModule(void)
 CUserActionModule::~CUserActionModule(void)
 
 {
+	if (m_hBatchWand) ::DeleteObject(m_hBatchWand);
+	if (m_hBatchWandInactive) ::DeleteObject(m_hBatchWandInactive);
 
 	if (m_hToolBarBitmapNormal)
 
@@ -90,6 +94,16 @@ LPCSTR CUserActionModule::EnumAction(int nIterator)
 BOOL CUserActionModule::GetActionImage(IN LPCSTR szAction, IN UINT uState, OUT HBITMAP* lphBitmap, OUT int* lpnImageIndex)
 
 {
+	if (!strcmp(BUFS_CAPTION_CHECK, szAction) || !strcmp(BUFS_FIGURE_NUMBER, szAction) || !strcmp(BUFS_CAPTION_APPLY, szAction)) {
+		*lphBitmap = (uState & DFCS_INACTIVE) ? m_hToolBarBitmapLargeInactive : m_hToolBarBitmapLarge;
+		*lpnImageIndex = 64;
+		return *lphBitmap != nullptr;
+	}
+	if (!strcmp(BUFS_BATCH_OUTLINE, szAction)) {
+		*lphBitmap = (uState & DFCS_INACTIVE) ? m_hBatchWandInactive : m_hBatchWand;
+		*lpnImageIndex = 64;
+		return *lphBitmap != nullptr;
+	}
 
     //	AFX_MANAGE_STATE(AfxGetStaticModuleState());
 
@@ -101,7 +115,7 @@ BOOL CUserActionModule::GetActionImage(IN LPCSTR szAction, IN UINT uState, OUT H
 
             if (uState & DFCS_INACTIVE) { // 비활성 상태
 
-                if (!strncmp(szAction,"{BF520026",9) || !strcmp(UUIDSTR_ON_USERACTION_TOOLBOX, szAction) || !strcmp(BUFS_PRESET, szAction) || !strcmp(BUFS_SETTINGS, szAction) || !strcmp(BUFS_AUTO, szAction) || !strcmp(BUFS_MARKDOWN, szAction)) {
+                if (!strncmp(szAction,"{BF520026",9) || !strcmp(UUIDSTR_ON_USERACTION_TOOLBOX, szAction) || !strcmp(BUFS_PRESET, szAction) || !strcmp(BUFS_SETTINGS, szAction) || !strcmp(BUFS_AUTO, szAction) || !strcmp(BUFS_MARKDOWN, szAction) || !strcmp(BUFS_STYLE_COMPARE, szAction)) {
 
                     *lphBitmap = m_hToolBarBitmapLargeInactive;
 
@@ -119,7 +133,7 @@ BOOL CUserActionModule::GetActionImage(IN LPCSTR szAction, IN UINT uState, OUT H
 
                 // 툴박스 버튼 처리.
 
-                if (!strncmp(szAction,"{BF520026",9) || !strcmp(UUIDSTR_ON_USERACTION_TOOLBOX, szAction) || !strcmp(BUFS_PRESET, szAction) || !strcmp(BUFS_SETTINGS, szAction) || !strcmp(BUFS_AUTO, szAction) || !strcmp(BUFS_MARKDOWN, szAction)) {
+                if (!strncmp(szAction,"{BF520026",9) || !strcmp(UUIDSTR_ON_USERACTION_TOOLBOX, szAction) || !strcmp(BUFS_PRESET, szAction) || !strcmp(BUFS_SETTINGS, szAction) || !strcmp(BUFS_AUTO, szAction) || !strcmp(BUFS_MARKDOWN, szAction) || !strcmp(BUFS_STYLE_COMPARE, szAction)) {
 
                     *lphBitmap = m_hToolBarBitmapLarge;
 

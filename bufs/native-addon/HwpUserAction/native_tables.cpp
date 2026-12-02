@@ -227,12 +227,30 @@ BOOL ApplyNativeTable(CHwpObject& hwp,const NativePreset& p) {
  return ApplyNativeTableImpl(hwp,p,0,0);
 }
 
-BOOL ConvertNativeMarkdown(CHwpObject& hwp,const NativePreset& p) {
+bool ParseNativeBatchMarkdown(const std::vector<std::wstring>& lines,std::vector<std::vector<std::wstring>>& rows) {
+ rows.clear();
+ for(size_t i=0;i+2<lines.size();++i){
+  auto header=Cells(lines[i]),separator=Cells(lines[i+1]);
+  if(header.size()<2||separator.size()!=header.size())continue;
+  bool valid=true;for(auto cell:separator){cell=Trim(cell);if(!cell.empty()&&cell.front()==L':')cell.erase(0,1);if(!cell.empty()&&cell.back()==L':')cell.pop_back();if(cell.size()<3||cell.find_first_not_of(L'-')!=std::wstring::npos){valid=false;break;}}
+  if(!valid)continue;
+  rows.push_back(header);
+  for(size_t j=i+2;j<lines.size();++j){auto row=Cells(lines[j]);row.resize(header.size());rows.push_back(row);}
+  for(auto& row:rows)for(auto& cell:row){
+   cell=std::regex_replace(cell,std::wregex(L"<br\\s*/?>",std::regex::icase),L"\r\n");
+   size_t pos=0;while((pos=cell.find(L"\\n",pos))!=std::wstring::npos){cell.replace(pos,2,L"\r\n");pos+=2;}
+  }
+  return true;
+ }
+ return false;
+}
+
+BOOL ConvertNativeMarkdownRows(CHwpObject& hwp,const NativePreset& p,const std::vector<std::vector<std::wstring>>& rows) {
  std::wstring recovery;
  try {
   if(hwp.get_SelectionMode()==0){Warn(L"변환할 Markdown 표 텍스트를 먼저 선택하세요.");return FALSE;}
   COleVariant v(hwp.GetTextFile(L"TEXT",L"saveblock"));std::wstring original=v.vt==VT_BSTR&&v.bstrVal?std::wstring(v.bstrVal):L"";
-  auto rows=Parse(original);if(rows.empty()){Warn(L"Markdown 표 전체를 선택하세요. 열 수가 같은 표만 변환합니다.");return FALSE;}
+  if(rows.empty()||rows[0].empty()){Warn(L"Markdown 표 전체를 선택하세요.");return FALSE;}
   if(rows.size()>500||rows[0].size()>100){Warn(L"표가 너무 큽니다. 500행, 100열 이하로 나누세요.");return FALSE;}
   wchar_t temp[MAX_PATH],path[MAX_PATH];if(!GetTempPathW(MAX_PATH,temp)||!GetTempFileNameW(temp,L"BUF",0,path)){Warn(L"원문 복구 파일을 만들지 못해 변환을 중단했습니다.");return FALSE;}
   FILE* backup=nullptr;_wfopen_s(&backup,path,L"w, ccs=UTF-8");if(!backup){Warn(L"원문 복구 파일을 저장하지 못해 변환을 중단했습니다.");return FALSE;}bool saved=fwprintf(backup,L"%s",original.c_str())>=0;bool closed=fclose(backup)==0;if(!saved||!closed){Warn(L"원문 복구 파일을 저장하지 못해 변환을 중단했습니다.");return FALSE;}recovery=path;
@@ -248,4 +266,13 @@ BOOL ConvertNativeMarkdown(CHwpObject& hwp,const NativePreset& p) {
   if(!filled){Warn((L"표 셀 입력에 실패했습니다. 원문 복구 파일: "+recovery).c_str());return FALSE;}
   return ApplyNativeTableImpl(hwp,p,rows.size(),rows[0].size());
  }catch(CException*e){e->Delete();Warn((L"표 변환 중 오류가 발생했습니다. 원문 복구 파일: "+recovery).c_str());return FALSE;}
+}
+
+BOOL ConvertNativeMarkdown(CHwpObject& hwp,const NativePreset& p) {
+ try {
+  if(hwp.get_SelectionMode()==0){Warn(L"변환할 Markdown 표 텍스트를 먼저 선택하세요.");return FALSE;}
+  COleVariant v(hwp.GetTextFile(L"TEXT",L"saveblock"));std::wstring original=v.vt==VT_BSTR&&v.bstrVal?std::wstring(v.bstrVal):L"";
+  auto rows=Parse(original);if(rows.empty()){Warn(L"Markdown 표 전체를 선택하세요. 열 수가 같은 표만 변환합니다.");return FALSE;}
+  return ConvertNativeMarkdownRows(hwp,p,rows);
+ }catch(CException* e){e->Delete();Warn(L"Markdown 표를 읽지 못했습니다.");return FALSE;}
 }

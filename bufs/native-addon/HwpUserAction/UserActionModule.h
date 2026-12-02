@@ -27,6 +27,8 @@ private:
 
 	HBITMAP m_hToolBarBitmapLarge;
 	HBITMAP m_hToolBarBitmapLargeInactive;
+	HBITMAP m_hBatchWand;
+	HBITMAP m_hBatchWandInactive;
 };
 
 __declspec(dllexport) IHncUserActionModule* __stdcall QueryUserActionInterface();

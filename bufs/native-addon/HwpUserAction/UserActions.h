@@ -72,6 +72,11 @@ BOOL OnPRESET(CHwpObject& hwp);
 BOOL OnSETTINGS(CHwpObject& hwp);
 BOOL OnAUTO(CHwpObject& hwp);
 BOOL OnMARKDOWN(CHwpObject& hwp);
+BOOL OnStyleCompare(CHwpObject& hwp);
+BOOL OnBatchOutline(CHwpObject& hwp);
+BOOL OnCaptionCheck(CHwpObject& hwp);
+BOOL OnFigureNumber(CHwpObject& hwp);
+BOOL OnCaptionApply(CHwpObject& hwp);
 
 BOOL Pick0(CHwpObject&);
 BOOL Pick1(CHwpObject&);

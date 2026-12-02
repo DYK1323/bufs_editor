@@ -27,6 +27,7 @@ build/
 dist/
 site/
 bufs/native-addon/release*/
+bufs/native-addon/build-preflight/
 /release-v2/
 
 # Local/reference-only Hancom API materials
