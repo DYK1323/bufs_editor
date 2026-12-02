@@ -513,6 +513,7 @@ class CellMatrixTransformTests(unittest.TestCase):
         app.table_settings = {
             "title_cell": {
                 "background_color": "셀배경",
+                "text_color": "검정",
                 "paragraph_style": "표내용-중간",
                 "character_style": "표내용-굵게",
             }
@@ -527,6 +528,7 @@ class CellMatrixTransformTests(unittest.TestCase):
             "",
         )
         app.set_cell_fill_color = lambda color: calls.append(("fill", color.name)) or ("CellBorderFill", True, True)
+        app.set_text_color = lambda color: calls.append(("text_color", color.name)) or (True, True)
         app.log = lambda _message: None
 
         app.apply_table_style_preset("thin_top_bottom")
@@ -543,6 +545,8 @@ class CellMatrixTransformTests(unittest.TestCase):
                 ("title_border", None),
                 ("palette", "셀배경"),
                 ("fill", "셀배경"),
+                ("palette", "검정"),
+                ("text_color", "검정"),
             ],
         )
 
@@ -556,6 +560,7 @@ class CellMatrixTransformTests(unittest.TestCase):
         app.table_settings = {
             "title_cell": {
                 "background_color": "셀배경",
+                "text_color": "검정",
                 "paragraph_style": "표내용-중간",
                 "character_style": "표내용-굵게",
             }
@@ -570,6 +575,7 @@ class CellMatrixTransformTests(unittest.TestCase):
             "",
         )
         app.set_cell_fill_color = lambda color: calls.append(("fill", color.name)) or ("CellBorderFill", True, True)
+        app.set_text_color = lambda color: calls.append(("text_color", color.name)) or (True, True)
         app.log = lambda _message: None
 
         app.apply_table_style_preset("thick_top_bottom_header_double")
@@ -587,6 +593,8 @@ class CellMatrixTransformTests(unittest.TestCase):
                 ("title_border", None),
                 ("palette", "셀배경"),
                 ("fill", "셀배경"),
+                ("palette", "검정"),
+                ("text_color", "검정"),
             ],
         )
 
@@ -2523,6 +2531,13 @@ class CellMatrixTransformTests(unittest.TestCase):
 
         self.assertEqual(manual_outline_prefix_length(text), len("  ○ "))
         self.assertEqual(text[manual_outline_prefix_length(text):], "본문")
+
+    def test_outline_cleanup_preserves_opening_delimiters(self) -> None:
+        for text in ("(참고) 본문", "「제목」 본문", "『인용』 본문"):
+            with self.subTest(text=text):
+                self.assertEqual(remove_manual_outline_prefixes(text), text)
+
+        self.assertEqual(remove_manual_outline_prefixes("  • 본문"), "본문")
 
     def test_line_break_cleanup_cell_by_cell(self) -> None:
         matrix = [["문장 중간\n줄바꿈", "항목:\n- 유지"]]

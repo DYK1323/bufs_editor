@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import ctypes
 import io
 import json
@@ -41,6 +42,23 @@ from html import unescape
 from pathlib import Path
 from typing import Callable, Iterable
 
+from ahk_bridge import COMMAND_BATCH_PROCESS
+from ahk_bridge import COMMAND_CAPTION_ONE_CLICK
+from ahk_bridge import COMMAND_REPORT_TEMPLATE
+from ahk_bridge import COMMAND_TABLE_AUTO
+from ahk_bridge import COMMAND_TABLE_PRESET_SELECT
+from ahk_bridge import COMMAND_TABLE_SETTINGS
+from ahk_bridge import COMMAND_MARKDOWN_TABLE
+from ahk_bridge import ADDON_CAPABILITY_FILENAME
+from ahk_bridge import AhkBridgeRequest
+from ahk_bridge import acquire_bridge_lease
+from ahk_bridge import bridge_paths
+from ahk_bridge import claim_request
+from ahk_bridge import clear_path
+from ahk_bridge import parse_request_text
+from ahk_bridge import release_bridge_lease
+from ahk_bridge import write_timestamp_file
+from ahk_bridge import write_addon_capability_file
 from config_store import ensure_user_config_file
 from config_store import read_json_file
 from privacy_masking import mask_personal_text
@@ -170,7 +188,7 @@ TEMPLATE_SYNC_WARNINGS = sync_builtin_templates()
 try:
     import tkinter as tk
     import tkinter.font as tkfont
-    from tkinter import ttk, messagebox, filedialog
+    from tkinter import ttk, messagebox, filedialog, simpledialog
 except Exception as exc:  # pragma: no cover
     raise SystemExit(f"Tkinter를 불러오지 못했습니다: {exc}")
 
@@ -180,12 +198,14 @@ try:
     import win32com.client
     import win32con
     import win32gui
+    import win32process
 except Exception:
     win32com = None  # type: ignore[assignment]
     pythoncom = None  # type: ignore[assignment]
     win32clipboard = None  # type: ignore[assignment]
     win32con = None  # type: ignore[assignment]
     win32gui = None  # type: ignore[assignment]
+    win32process = None  # type: ignore[assignment]
 
 
 INSTALL_ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
@@ -204,8 +224,10 @@ BUNDLED_UPDATE_SETTINGS_FILE = ROOT / "update-settings.json"
 STYLE_ORDER_FILE = CONFIG_ROOT / "style-order.json"
 STYLE_SETS_FILE = CONFIG_ROOT / "style-sets.json"
 TABLE_SETTINGS_FILE = CONFIG_ROOT / "table-settings.json"
+TABLE_PRESETS_FILE = CONFIG_ROOT / "table-presets.json"
 UPDATE_SETTINGS_FILE = CONFIG_ROOT / "update-settings.json"
 SPECIAL_CHARS_FILE = CONFIG_ROOT / "special-chars.json"
+AHK_BRIDGE_PATHS = bridge_paths(CONFIG_ROOT)
 LAST_HWP_CONNECTION_LOG: list[str] = []
 HWP_TARGET_HWND: int | None = None
 APP_VERSION = "1.0.8"
@@ -604,6 +626,7 @@ DEFAULT_TABLE_SETTINGS = {
         "paragraph_style": "(적용 안 함)",
         "table_style_preset": "thin_top_bottom",
     },
+    "table_auto": {"fit_width": True},
     "caption_parser": {
         "pattern": DEFAULT_CAPTION_PATTERN,
         "prefix_template": DEFAULT_CAPTION_PREFIX_TEMPLATE,
@@ -1837,6 +1860,43 @@ def save_table_settings(settings: dict) -> None:
     write_json_file(TABLE_SETTINGS_FILE, settings)
 
 
+TABLE_PRESET_KEYS = ("palette", "line_presets", "title_cell", "table_margins", "markdown_table", "table_auto")
+
+
+def table_preset_snapshot(settings: dict, apply_content_style: bool = True) -> dict:
+    return {
+        "settings": {key: copy.deepcopy(settings[key]) for key in TABLE_PRESET_KEYS if key in settings},
+        "apply_content_style": bool(apply_content_style),
+    }
+
+
+def apply_table_preset_snapshot(settings: dict, preset: dict) -> dict:
+    result = copy.deepcopy(settings)
+    values = preset.get("settings", {})
+    if not isinstance(values, dict):
+        raise ValueError("표 프리셋 설정 형식이 올바르지 않습니다.")
+    for key in TABLE_PRESET_KEYS:
+        if key in values:
+            result[key] = copy.deepcopy(values[key])
+        elif key == "table_auto":
+            result[key] = copy.deepcopy(DEFAULT_TABLE_SETTINGS[key])
+    return normalize_table_settings(merge_dict(DEFAULT_TABLE_SETTINGS, result))
+
+
+def load_table_presets(settings: dict, apply_content_style: bool = True) -> dict:
+    if not TABLE_PRESETS_FILE.exists():
+        return {"active": "기본", "presets": {"기본": table_preset_snapshot(settings, apply_content_style)}}
+    data = read_json_file(TABLE_PRESETS_FILE)
+    if not isinstance(data, dict) or not isinstance(data.get("presets"), dict) or not data["presets"]:
+        raise ValueError("표 프리셋 파일 형식이 올바르지 않습니다.")
+    if any(not isinstance(name, str) or not name.strip() or not isinstance(value, dict)
+           or not isinstance(value.get("settings"), dict) for name, value in data["presets"].items()):
+        raise ValueError("표 프리셋 파일의 항목 형식이 올바르지 않습니다.")
+    if data.get("active") not in data["presets"]:
+        raise ValueError("선택된 표 프리셋이 존재하지 않습니다.")
+    return data
+
+
 def normalize_special_chars(raw_entries) -> list[dict[str, str]]:
     entries: list[dict[str, str]] = []
     if not isinstance(raw_entries, list):
@@ -2844,7 +2904,9 @@ def clean_manual_line_breaks(text: str) -> str:
 
 HORIZONTAL_SPACE = r"[^\S\r\n\u2028\u2029]"
 INVISIBLE_PREFIX = r"[\ufeff\u200b\u200c\u200d]*"
-OUTLINE_MARK = r"(?:[∙•·ㆍ◦○●■□▪▫▶▷▸▹►▻◆◇※*+\-–—]+|[^A-Za-z0-9가-힣ㄱ-ㅎㅏ-ㅣ\s])"
+# Opening delimiters can begin legitimate prose (for example, a quoted title
+# or a parenthetical note), so they must not be treated as removable bullets.
+OUTLINE_MARK = r"(?:[∙•·ㆍ◦○●■□▪▫▶▷▸▹►▻◆◇※*+\-–—]+|[^A-Za-z0-9가-힣ㄱ-ㅎㅏ-ㅣ\s「『〈《〔【\(\[\{“‘])"
 OUTLINE_PREFIX_RE = re.compile(rf"(?m)^{INVISIBLE_PREFIX}{HORIZONTAL_SPACE}*{OUTLINE_MARK}+{HORIZONTAL_SPACE}*")
 
 
@@ -3184,6 +3246,88 @@ def list_hwp_candidates() -> list[HwpCandidate]:
     return candidates
 
 
+def process_image_path_for_pid(pid: int) -> str:
+    if os.name != "nt" or pid <= 0:
+        return ""
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return ""
+    try:
+        size = ctypes.c_ulong(32768)
+        buffer = ctypes.create_unicode_buffer(size.value)
+        if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return ""
+        return buffer.value
+    except Exception:
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def window_process_image_path(hwnd: int) -> str:
+    if win32process is None:
+        return ""
+    try:
+        _thread_id, pid = win32process.GetWindowThreadProcessId(hwnd)
+    except Exception:
+        return ""
+    return process_image_path_for_pid(int(pid))
+
+
+def validate_ahk_hwp_window(hwnd: int) -> tuple[bool, str, str]:
+    if win32gui is None:
+        return False, "", "Windows 창 정보를 확인할 수 없습니다."
+    try:
+        if not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd):
+            return False, "", "요청한 한글 창이 보이지 않습니다."
+        foreground = int(win32gui.GetForegroundWindow())
+        if foreground != hwnd:
+            return False, "", "요청한 한글 창이 현재 활성 창이 아닙니다."
+        title = win32gui.GetWindowText(hwnd) or ""
+    except Exception as exc:
+        return False, "", f"한글 창 확인 실패: {type(exc).__name__}: {exc}"
+
+    image_path = window_process_image_path(hwnd)
+    if Path(image_path).name.lower() != "hwp.exe":
+        return False, title, "현재 활성 창이 Hwp.exe가 아닙니다."
+    return True, title, ""
+
+
+def candidate_matches_window_title(candidate: HwpCandidate, title: str) -> bool:
+    if not candidate.path:
+        return False
+    path = Path(candidate.path)
+    names = [path.name, path.stem]
+    return any(name and name in title for name in names)
+
+
+def unique_hwp_candidate_for_window_title(title: str) -> tuple[HwpCandidate | None, str]:
+    candidates = [candidate for candidate in list_hwp_candidates() if candidate.visible]
+    matches = [candidate for candidate in candidates if candidate_matches_window_title(candidate, title)]
+    if not matches:
+        hwp_windows = [
+            hwnd
+            for hwnd, _window_title in list_visible_window_titles()
+            if Path(window_process_image_path(hwnd)).name.lower() == "hwp.exe"
+        ]
+        if (
+            len(hwp_windows) == 1
+            and len(candidates) == 1
+            and candidates[0].documents == "1"
+            and candidates[0].windows == "1"
+        ):
+            matches = candidates
+        else:
+            return None, "활성 한글 창과 같은 저장 경로의 COM 문서를 찾지 못했습니다. 저장되지 않은 문서는 한글 창과 COM 후보가 각각 하나일 때만 자동 처리합니다."
+    if len(matches) > 1:
+        return None, "활성 한글 창과 일치하는 COM 문서가 여러 개라 자동 처리하지 않았습니다."
+    match = matches[0]
+    if match.documents != "1":
+        return None, "한글 COM 인스턴스에 문서가 여러 개 열려 있어 대상 문서를 안전하게 특정할 수 없습니다."
+    return match, ""
+
+
 def describe_hwp(hwp) -> list[str]:
     lines: list[str] = []
     try:
@@ -3256,8 +3400,11 @@ class ToolTip:
 
 
 class MvpApp(tk.Tk):
-    def __init__(self) -> None:
+    def __init__(self, *, addon_background: bool = False) -> None:
         super().__init__()
+        self.addon_background = addon_background
+        if addon_background:
+            self.withdraw()
         self.title("한글 스타일 자동화 MVP")
         self.apply_app_icon()
         work_area = get_primary_work_area()
@@ -3290,12 +3437,21 @@ class MvpApp(tk.Tk):
         self.unit_decimal_use_commas_var = tk.BooleanVar(value=True)
         self.compose_number_var = tk.StringVar(value="")
         self.table_auto_content_style_var = tk.BooleanVar(value=True)
+        if TABLE_PRESETS_FILE.exists():
+            try:
+                presets = load_table_presets(self.table_settings)
+                self.table_auto_content_style_var.set(presets["presets"][presets["active"]].get("apply_content_style", True))
+            except (OSError, ValueError, TypeError):
+                pass
         self.logo_chip_images: list[tk.PhotoImage] = []
         self.icon_images: dict[str, tk.PhotoImage] = {}
         self.pending_caption_title = ""
         self.pending_caption_parts = CaptionParts(prefix="", suffix="", kind="")
         self._refreshing = False
         self._applying_style = False
+        self._ahk_bridge_lease = None
+        self._ahk_bridge_busy = False
+        self._ahk_bridge_last_ready = 0.0
 
         self.status_hint_var = tk.StringVar(value=STATUS_HINT_READY)
         self.status_hint = ttk.Label(self, textvariable=self.status_hint_var, anchor="w", padding=(UI_PAD, 2), relief="sunken")
@@ -3314,8 +3470,13 @@ class MvpApp(tk.Tk):
         self.bind_all("<Control-z>", self.on_global_undo)
         self.bind_all("<Control-Z>", self.on_global_undo)
         self.refresh_all()
-        self.after(700, self.warm_current_doc_style_cache)
-        if self.update_settings.get("enabled") and self.update_settings.get("check_on_start"):
+        self.start_ahk_bridge()
+        if addon_background and self._ahk_bridge_lease is None:
+            self.destroy()
+            return
+        if not addon_background:
+            self.after(700, self.warm_current_doc_style_cache)
+        if not addon_background and self.update_settings.get("enabled") and self.update_settings.get("check_on_start"):
             self.after(1500, lambda: self.check_for_updates(silent=True))
 
     def apply_app_icon(self) -> None:
@@ -4257,6 +4418,7 @@ class MvpApp(tk.Tk):
             content,
             text="표 내용 스타일 적용",
             variable=self.table_auto_content_style_var,
+            command=self._save_active_table_preset,
         )
         table_auto_option.pack(anchor="w", pady=(0, UI_GAP))
         self.add_help(table_auto_option, "표 자동화에서 표 내용 문단 스타일을 적용할지 선택합니다.")
@@ -4338,11 +4500,153 @@ class MvpApp(tk.Tk):
         brightness = (red * 299 + green * 587 + blue * 114) / 1000
         return "#000000" if brightness >= 140 else "#FFFFFF"
 
+    def open_table_preset_selector(self) -> None:
+        self._open_table_preset_window(manage=False)
+
+    def _save_active_table_preset(self) -> None:
+        if not TABLE_PRESETS_FILE.exists():
+            return
+        try:
+            data = load_table_presets(self.table_settings, self.table_auto_content_style_var.get())
+            data["presets"][data["active"]] = table_preset_snapshot(self.table_settings, self.table_auto_content_style_var.get())
+            write_json_file(TABLE_PRESETS_FILE, data)
+        except (OSError, ValueError, TypeError) as exc:
+            messagebox.showerror("표 프리셋", f"프리셋 저장에 실패했습니다.\n{exc}", parent=self)
+
+    def open_table_preset_manager(self) -> None:
+        self._open_table_preset_window(manage=True)
+
+    def _open_table_preset_window(self, *, manage: bool) -> None:
+        try:
+            data = load_table_presets(self.table_settings, self.table_auto_content_style_var.get())
+        except (OSError, ValueError, TypeError) as exc:
+            messagebox.showerror("표 프리셋", f"표 프리셋을 불러오지 못했습니다.\n{exc}", parent=self)
+            return
+        window = tk.Toplevel(self)
+        window.title("표 프리셋 관리" if manage else "표 프리셋 선택")
+        if self.state() != "withdrawn":
+            window.transient(self)
+        window.geometry("560x300")
+        frame = ttk.Frame(window, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="사용할 표 프리셋을 선택하세요.").pack(anchor="w")
+        names = tk.Listbox(frame, exportselection=False, height=7)
+        names.pack(fill="both", expand=True, pady=8)
+
+        def refresh(selected: str | None = None) -> None:
+            names.delete(0, "end")
+            for name in data["presets"]:
+                names.insert("end", name)
+            target = selected if selected in data["presets"] else data["active"]
+            index = list(data["presets"]).index(target)
+            names.selection_set(index)
+            names.see(index)
+
+        def chosen() -> str | None:
+            selection = names.curselection()
+            return str(names.get(selection[0])) if selection else None
+
+        def persist() -> None:
+            write_json_file(TABLE_PRESETS_FILE, data)
+
+        def activate(name: str) -> None:
+            new_settings = apply_table_preset_snapshot(self.table_settings, data["presets"][name])
+            save_table_settings(new_settings)
+            data["active"] = name
+            persist()
+            self.table_settings = new_settings
+            self.palette = palette_from_settings(new_settings)
+            self.table_auto_content_style_var.set(data["presets"][name].get("apply_content_style", True))
+            self.build_table_tab_content()
+
+        def select() -> None:
+            name = chosen()
+            if name is None:
+                return
+            try:
+                activate(name)
+            except (OSError, ValueError, TypeError) as exc:
+                messagebox.showerror("표 프리셋", str(exc), parent=window)
+                return
+            window.destroy()
+
+        def copy_preset() -> None:
+            name = chosen()
+            if name is None:
+                return
+            new_name = simpledialog.askstring("프리셋 복제", "새 프리셋 이름:", parent=window)
+            if new_name is None:
+                return
+            new_name = new_name.strip()
+            if not new_name or new_name in data["presets"]:
+                messagebox.showwarning("표 프리셋", "이름을 입력하고 중복되지 않게 지정하세요.", parent=window)
+                return
+            data["presets"][new_name] = copy.deepcopy(data["presets"][name])
+            persist()
+            refresh(new_name)
+
+        def rename_preset() -> None:
+            name = chosen()
+            if name is None:
+                return
+            new_name = simpledialog.askstring("이름 변경", "프리셋 이름:", initialvalue=name, parent=window)
+            if new_name is None or new_name.strip() == name:
+                return
+            new_name = new_name.strip()
+            if not new_name or new_name in data["presets"]:
+                messagebox.showwarning("표 프리셋", "이름을 입력하고 중복되지 않게 지정하세요.", parent=window)
+                return
+            data["presets"] = {new_name if key == name else key: value for key, value in data["presets"].items()}
+            if data["active"] == name:
+                data["active"] = new_name
+            persist()
+            refresh(new_name)
+
+        def remove_preset() -> None:
+            name = chosen()
+            if name is None:
+                return
+            if len(data["presets"]) <= 1 or name == data["active"]:
+                messagebox.showwarning("표 프리셋", "사용 중인 프리셋과 마지막 프리셋은 삭제할 수 없습니다.", parent=window)
+                return
+            if not messagebox.askyesno("표 프리셋 삭제", f"'{name}' 프리셋을 삭제하시겠습니까?", parent=window):
+                return
+            del data["presets"][name]
+            persist()
+            refresh()
+
+        def edit_preset() -> None:
+            name = chosen()
+            if name is None:
+                return
+            try:
+                activate(name)
+            except (OSError, ValueError, TypeError) as exc:
+                messagebox.showerror("표 프리셋", str(exc), parent=window)
+                return
+            window.destroy()
+            self.open_table_settings_window()
+
+        row = ttk.Frame(frame)
+        row.pack(fill="x")
+        ttk.Button(row, text="선택", command=select).pack(side="left")
+        if manage:
+            for label, command in (("설정", edit_preset), ("복제", copy_preset), ("이름 변경", rename_preset), ("삭제", remove_preset)):
+                ttk.Button(row, text=label, command=command).pack(side="left", padx=(4, 0))
+        else:
+            def manage_presets() -> None:
+                window.destroy()
+                self.open_table_preset_manager()
+            ttk.Button(row, text="프리셋 관리", command=manage_presets).pack(side="left", padx=(4, 0))
+        names.bind("<Double-Button-1>", lambda _event: select())
+        refresh()
+
     def open_table_settings_window(self) -> None:
         window = tk.Toplevel(self)
         window.title("표 설정")
         window.geometry("460x760")
-        window.transient(self)
+        if self.state() != "withdrawn":
+            window.transient(self)
 
         settings = merge_dict(DEFAULT_TABLE_SETTINGS, self.table_settings)
         color_names = [color.name for color in self.palette]
@@ -4419,6 +4723,10 @@ class MvpApp(tk.Tk):
         window.bind("<Destroy>", unbind_scroll, add="+")
 
         ttk.Label(body, text="기본 표 설정").pack(anchor="w")
+        apply_content_style_var = tk.BooleanVar(value=self.table_auto_content_style_var.get())
+        fit_width_var = tk.BooleanVar(value=settings.get("table_auto", {}).get("fit_width", True))
+        ttk.Checkbutton(body, text="표 내용 문단 스타일 적용", variable=apply_content_style_var).pack(anchor="w", pady=(6, 0))
+        ttk.Checkbutton(body, text="표 너비를 본문 폭에 맞춤", variable=fit_width_var).pack(anchor="w", pady=(6, 0))
         markdown_table = settings["markdown_table"]
         row = ttk.Frame(body)
         row.pack(fill="x", pady=(6, 0))
@@ -4682,10 +4990,13 @@ class MvpApp(tk.Tk):
                         return
                 set_path(new_settings, path, value)
             normalize_table_settings(new_settings)
+            new_settings["table_auto"]["fit_width"] = fit_width_var.get()
+            self.table_auto_content_style_var.set(apply_content_style_var.get())
             self.table_settings = new_settings
             self.palette = palette_from_settings(new_settings)
             save_table_settings(new_settings)
             self.build_table_tab_content()
+            self._save_active_table_preset()
             self.debug(f"[table-settings] 저장: {TABLE_SETTINGS_FILE}")
             window.destroy()
 
@@ -5015,6 +5326,119 @@ class MvpApp(tk.Tk):
             return
         self.log(line)
 
+    def start_ahk_bridge(self) -> None:
+        self._ahk_bridge_lease = acquire_bridge_lease(AHK_BRIDGE_PATHS)
+        if self._ahk_bridge_lease is None:
+            self.debug("[ahk-bridge] 다른 BUFS Editor 인스턴스가 브릿지를 사용 중이라 이 창에서는 단축키 폴링을 생략합니다.")
+            return
+        clear_path(AHK_BRIDGE_PATHS.request)
+        clear_path(AHK_BRIDGE_PATHS.processing)
+        clear_path(AHK_BRIDGE_PATHS.busy)
+        write_timestamp_file(AHK_BRIDGE_PATHS.ready)
+        write_addon_capability_file(AHK_BRIDGE_PATHS.directory)
+        self._ahk_bridge_last_ready = time.monotonic()
+        self.debug(f"[ahk-bridge] 대기 시작: {AHK_BRIDGE_PATHS.directory}")
+        self.after(150, self.poll_ahk_bridge)
+
+    def refresh_ahk_bridge_ready(self) -> None:
+        if self._ahk_bridge_lease is None:
+            return
+        now = time.monotonic()
+        if now - self._ahk_bridge_last_ready < 1.0:
+            return
+        write_timestamp_file(AHK_BRIDGE_PATHS.ready)
+        write_addon_capability_file(AHK_BRIDGE_PATHS.directory)
+        self._ahk_bridge_last_ready = now
+
+    def poll_ahk_bridge(self) -> None:
+        if self._ahk_bridge_lease is None:
+            return
+        try:
+            self.refresh_ahk_bridge_ready()
+            if not self._ahk_bridge_busy:
+                request_path = claim_request(AHK_BRIDGE_PATHS)
+                if request_path is not None:
+                    self.process_ahk_bridge_request(request_path)
+        finally:
+            self.after(150, self.poll_ahk_bridge)
+
+    def process_ahk_bridge_request(self, request_path: Path) -> None:
+        try:
+            request = parse_request_text(request_path.read_text(encoding="utf-8-sig"))
+            self.execute_ahk_bridge_request(request)
+        except ValueError as exc:
+            self.log(f"AHK 요청 거부: {exc}")
+            messagebox.showwarning("AHK 요청 거부", str(exc), parent=self)
+        except Exception as exc:
+            self.log(f"AHK 요청 처리 실패: {type(exc).__name__}: {exc}")
+            messagebox.showerror("AHK 요청 처리 실패", str(exc), parent=self)
+        finally:
+            clear_path(request_path)
+            clear_path(AHK_BRIDGE_PATHS.busy)
+            self._ahk_bridge_busy = False
+
+    def stop_ahk_bridge(self) -> None:
+        lease = self.__dict__.get("_ahk_bridge_lease")
+        if lease is None:
+            return
+        self._ahk_bridge_lease = None
+        clear_path(AHK_BRIDGE_PATHS.ready)
+        clear_path(AHK_BRIDGE_PATHS.directory / ADDON_CAPABILITY_FILENAME)
+        clear_path(AHK_BRIDGE_PATHS.busy)
+        clear_path(AHK_BRIDGE_PATHS.processing)
+        release_bridge_lease(lease)
+
+    def prepare_ahk_bridge_target(self, request: AhkBridgeRequest) -> bool:
+        global HWP_TARGET_HWND
+
+        ok, title, reason = validate_ahk_hwp_window(request.hwnd)
+        if not ok:
+            self.log(f"AHK 요청 거부: {reason}")
+            messagebox.showwarning("AHK 요청 거부", reason, parent=self)
+            return False
+
+        candidate, reason = unique_hwp_candidate_for_window_title(title)
+        if candidate is None:
+            self.log(f"AHK 요청 거부: {reason} title={title!r}")
+            messagebox.showwarning("AHK 요청 거부", reason, parent=self)
+            return False
+
+        ok, _title, reason = validate_ahk_hwp_window(request.hwnd)
+        if not ok:
+            self.log(f"AHK 요청 거부: {reason}")
+            messagebox.showwarning("AHK 요청 거부", reason, parent=self)
+            return False
+
+        self.hwp = candidate.hwp
+        HWP_TARGET_HWND = request.hwnd
+        self.current_doc_style_path = None
+        self.current_doc_style_map = {}
+        self.current_doc_style_norm_map = {}
+        self.debug(
+            f"[ahk-bridge] 대상 확인: hwnd={request.hwnd}, title={title}, "
+            f"path={candidate.path or '(저장 전)'}, docs={candidate.documents}, windows={candidate.windows}"
+        )
+        return True
+
+    def execute_ahk_bridge_request(self, request: AhkBridgeRequest) -> None:
+        handlers = {
+            COMMAND_REPORT_TEMPLATE: ("보고양식 불러오기", self.insert_general_report_template),
+            COMMAND_TABLE_AUTO: ("표 자동화", self.apply_default_table_preset),
+            COMMAND_TABLE_PRESET_SELECT: ("표 프리셋 선택", self.open_table_preset_selector),
+            COMMAND_TABLE_SETTINGS: ("표 프리셋 관리", self.open_table_preset_manager),
+            COMMAND_MARKDOWN_TABLE: ("Markdown 표 변환", self.convert_selected_markdown_table),
+            COMMAND_BATCH_PROCESS: ("일괄처리", self.apply_configured_outline_styles_to_selection),
+            COMMAND_CAPTION_ONE_CLICK: ("캡션원클릭", self.cut_title_and_apply_to_next_table_caption),
+        }
+        label, handler = handlers[request.command]
+        self._ahk_bridge_busy = True
+        write_timestamp_file(AHK_BRIDGE_PATHS.busy)
+        self.log(f"AHK 요청 실행: {label}")
+        if not self.prepare_ahk_bridge_target(request):
+            return
+        handler()
+        self.log(f"AHK 요청 처리 종료: {label}")
+
     def check_for_updates(self, silent: bool = False) -> None:
         settings = load_update_settings()
         self.update_settings = settings
@@ -5326,6 +5750,7 @@ class MvpApp(tk.Tk):
             self.save_active_style_set_preference()
         except Exception as exc:
             self.debug(f"[style-sets] 종료 전 활성 세트 저장 실패: {type(exc).__name__}: {exc}")
+        self.stop_ahk_bridge()
         self.destroy()
 
     def refresh_style_set_combo(self) -> None:
@@ -7148,6 +7573,14 @@ class MvpApp(tk.Tk):
         results.append(f"헤더배경={bg_ok}({bg_action}:{color_name}, default={bg_default})")
         if not bg_ok:
             return results, False, "헤더 배경색 적용에 실패했습니다."
+        try:
+            text_ok, text_default = self.set_text_color(self.palette_color(title["text_color"]))
+            results.append(f"헤더글자색={text_ok}(default={text_default})")
+            if not text_ok:
+                return results, False, "헤더 글자색 적용에 실패했습니다."
+        except Exception as exc:
+            self.debug(f"[table-style] 헤더 글자색 실패: {exc}")
+            return results, False, "헤더 글자색 적용에 실패했습니다."
         return results, True, None
 
     def apply_table_style_preset(self, preset_name: str) -> None:
@@ -12166,8 +12599,11 @@ class MvpApp(tk.Tk):
         outside_action, outside_ok = self.set_table_outside_margins()
         results.append(("표여백", outside_ok))
 
-        width_action, width_ok, _width = self.set_table_page_width()
-        results.append(("너비맞추기", width_ok))
+        if self.table_settings.get("table_auto", {}).get("fit_width", True):
+            width_action, width_ok, _width = self.set_table_page_width()
+            results.append(("너비맞추기", width_ok))
+        else:
+            width_action, width_ok = "건너뜀", True
 
         self.debug(
             f"[default-table-format] {label}: "
@@ -12863,5 +13299,5 @@ def smoke_test() -> int:
 if __name__ == "__main__":
     if "--smoke" in sys.argv:
         raise SystemExit(smoke_test())
-    app = MvpApp()
+    app = MvpApp(addon_background="--addon-background" in sys.argv)
     app.mainloop()
