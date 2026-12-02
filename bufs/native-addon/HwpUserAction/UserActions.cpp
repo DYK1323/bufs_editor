@@ -8,33 +8,6 @@
 #include <vector>
 #include <regex>
 
-static CXHncToolBoxItemMenu presetMenu;
-
-static CXHncToolBoxToolbar presetToolbar;
-
-static int itemCount = 0;
-
-static void RefreshPresets() {
-
- if (!presetMenu.m_lpDispatch || !presetToolbar.m_lpDispatch) return;
-
- while (itemCount > 0) { presetMenu.DeleteMenuItem(0); --itemCount; }
-
- std::vector<std::wstring> names = NativePresetNames();
- presetMenu.put_Name(ActiveNativePreset().name.c_str());
-
- for (size_t i=0; i<names.size() && i<16; ++i) {
-
-  CStringW aid; aid.Format(L"{BF520026-1202-4000-8000-%012u}", (unsigned)i);
-
-  LPDISPATCH b=presetToolbar.CreateToolBoxItemButtonEx(names[i].c_str(),aid,STDTB_BTN,2);
-
-  if(b){presetMenu.InsertMenuItem(-1,b);b->Release();++itemCount;}
-
- }
-
-}
-
 BOOL OnInitialLoad(CHwpObject&) { return TRUE; }
 
 BOOL OnLoad(CHwpObject& hwp) {
@@ -60,19 +33,9 @@ BOOL OnLoad(CHwpObject& hwp) {
 
  CXHncToolBoxLayout boxLayout; boxLayout.AttachDispatch(box.GetLayout(0));
 
- CXHncToolBoxGroup group; group.AttachDispatch(boxLayout.InsertGroup(-1,_T(USERTOOLBOXGROUP_UID),HFTBDT_GROUP_LARGEICON,1,4));
+ CXHncToolBoxGroup group; group.AttachDispatch(boxLayout.InsertGroup(-1,_T(USERTOOLBOXGROUP_UID),HFTBDT_GROUP_LARGEICON,1,3));
 
- presetToolbar.ReleaseDispatch();
- toolbox.m_lpDispatch->AddRef();
- presetToolbar.AttachDispatch(toolbox.m_lpDispatch);
-
- presetMenu.ReleaseDispatch();
-
- presetMenu.AttachDispatch(toolbox.CreateToolBoxItemMenu(L"표 프리셋",L"",2));
-
- itemCount=0; RefreshPresets(); group.InsertItem(-1,presetMenu.m_lpDispatch);
-
- const wchar_t* labels[]={L"프리셋 설정",L"표 자동화",L"Markdown → 표"};
+ const wchar_t* labels[]={L"표 설정",L"표 자동화",L"Markdown → 표"};
 
  const wchar_t* ids[]={_T(BUFS_SETTINGS),_T(BUFS_AUTO),_T(BUFS_MARKDOWN)};
 
@@ -102,7 +65,7 @@ BOOL OnSETTINGS(CHwpObject& hwp){
   }
  }
  SetNativeDocumentStyles(paragraphs,characters);
- ManageNativePresets(GetForegroundWindow());RefreshPresets();return TRUE;
+ ManageNativePresets(GetForegroundWindow());return TRUE;
 }
 
 BOOL OnAUTO(CHwpObject& hwp){return ApplyNativeTable(hwp,ActiveNativePreset());}
@@ -111,34 +74,34 @@ BOOL OnMARKDOWN(CHwpObject& hwp){return ConvertNativeMarkdown(hwp,ActiveNativePr
 
 
 
-BOOL Pick0(CHwpObject&){SelectNativePreset(0);RefreshPresets();return TRUE;}
+BOOL Pick0(CHwpObject&){return TRUE;}
 
-BOOL Pick1(CHwpObject&){SelectNativePreset(1);RefreshPresets();return TRUE;}
+BOOL Pick1(CHwpObject&){return TRUE;}
 
-BOOL Pick2(CHwpObject&){SelectNativePreset(2);RefreshPresets();return TRUE;}
+BOOL Pick2(CHwpObject&){return TRUE;}
 
-BOOL Pick3(CHwpObject&){SelectNativePreset(3);RefreshPresets();return TRUE;}
+BOOL Pick3(CHwpObject&){return TRUE;}
 
-BOOL Pick4(CHwpObject&){SelectNativePreset(4);RefreshPresets();return TRUE;}
+BOOL Pick4(CHwpObject&){return TRUE;}
 
-BOOL Pick5(CHwpObject&){SelectNativePreset(5);RefreshPresets();return TRUE;}
+BOOL Pick5(CHwpObject&){return TRUE;}
 
-BOOL Pick6(CHwpObject&){SelectNativePreset(6);RefreshPresets();return TRUE;}
+BOOL Pick6(CHwpObject&){return TRUE;}
 
-BOOL Pick7(CHwpObject&){SelectNativePreset(7);RefreshPresets();return TRUE;}
+BOOL Pick7(CHwpObject&){return TRUE;}
 
-BOOL Pick8(CHwpObject&){SelectNativePreset(8);RefreshPresets();return TRUE;}
+BOOL Pick8(CHwpObject&){return TRUE;}
 
-BOOL Pick9(CHwpObject&){SelectNativePreset(9);RefreshPresets();return TRUE;}
+BOOL Pick9(CHwpObject&){return TRUE;}
 
-BOOL Pick10(CHwpObject&){SelectNativePreset(10);RefreshPresets();return TRUE;}
+BOOL Pick10(CHwpObject&){return TRUE;}
 
-BOOL Pick11(CHwpObject&){SelectNativePreset(11);RefreshPresets();return TRUE;}
+BOOL Pick11(CHwpObject&){return TRUE;}
 
-BOOL Pick12(CHwpObject&){SelectNativePreset(12);RefreshPresets();return TRUE;}
+BOOL Pick12(CHwpObject&){return TRUE;}
 
-BOOL Pick13(CHwpObject&){SelectNativePreset(13);RefreshPresets();return TRUE;}
+BOOL Pick13(CHwpObject&){return TRUE;}
 
-BOOL Pick14(CHwpObject&){SelectNativePreset(14);RefreshPresets();return TRUE;}
+BOOL Pick14(CHwpObject&){return TRUE;}
 
-BOOL Pick15(CHwpObject&){SelectNativePreset(15);RefreshPresets();return TRUE;}
+BOOL Pick15(CHwpObject&){return TRUE;}

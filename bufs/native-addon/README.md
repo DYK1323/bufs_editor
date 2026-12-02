@@ -1,6 +1,6 @@
 # BUFS native Hancom add-on
 
-Python 실행 없이 한글 UserAction DLL 안에서 표 프리셋 선택/관리, 표 자동화, Markdown 표 변환을 실행하는 시험 구현이다. 기존 사용자 설정 폴더의 table-presets.json과 table-settings.json을 읽는다. 동시에 기존 Editor에서 같은 설정을 편집하지 않는다.
+Python 실행 없이 한글 UserAction DLL 안에서 표 설정, 표 자동화, Markdown 표 변환을 실행하는 시험 구현이다. 기존 사용자 설정 폴더의 table-presets.json과 table-settings.json을 읽는다. 기존에 선택된 표 설정을 사용하며 다른 표 프리셋 데이터는 보존한다. 동시에 기존 Editor에서 같은 설정을 편집하지 않는다.
 
 `./build.ps1`로 x86 DLL을 빌드한다. Visual Studio 2022 C++ Build Tools, MFC, Windows SDK가 필요하다. 기본 출력은 `bufs/native-addon/release/HwpUserAction.dll`이다.
 
