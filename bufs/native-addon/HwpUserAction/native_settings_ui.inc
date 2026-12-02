@@ -24,6 +24,25 @@ void add(HWND c,const std::wstring& s){SendMessageW(c,CB_ADDSTRING,0,(LPARAM)s.c
 void choose(HWND c,const std::wstring& s){int i=(int)SendMessageW(c,CB_FINDSTRINGEXACT,-1,(LPARAM)s.c_str());if(i==CB_ERR&&!s.empty()){add(c,s);i=(int)SendMessageW(c,CB_FINDSTRINGEXACT,-1,(LPARAM)s.c_str());}SendMessageW(c,CB_SETCURSEL,i,0);}
 void options(HWND c,const std::vector<std::wstring>& values,const std::wstring& selected){SendMessage(c,CB_RESETCONTENT,0,0);for(auto& s:values)add(c,s);choose(c,selected);}
 std::vector<std::wstring> colors(){std::vector<std::wstring> v;for(auto& c:styleLibrary.get(L"palette").arr)v.push_back(c.get(L"name").text());return v;}
+bool colorInUse(const UI& u,const std::wstring& name){
+ if(text(u.titleFill)==name||text(u.titleText)==name)return true;
+ for(HWND h:u.lineColor)if(text(h)==name)return true;
+ for(HWND h:u.edgeColor)if(text(h)==name)return true;
+ // The active preset and the five editable lines use the current, possibly unsaved controls.
+ // Retained presets and other shared lines must still keep their actual references valid.
+ const auto active=library.get(L"active").text();
+ for(const auto& preset:library.get(L"presets").obj){
+  if(preset.first==active)continue;
+  const auto& title=preset.second.get(L"settings").get(L"title_cell");
+  if(title.get(L"background_color").text()==name||title.get(L"text_color").text()==name)return true;
+  for(const auto& edge:title.get(L"border_colors").obj)if(edge.second.text()==name)return true;
+ }
+ for(const auto& line:styleLibrary.get(L"line_presets").obj){
+  bool editable=false;for(const auto* key:lineKeys)if(line.first==key){editable=true;break;}
+  if(!editable&&line.second.get(L"color").text()==name)return true;
+ }
+ return false;
+}
 void tabs(UI& u,int selected){for(int i=0;i<5;i++)ShowWindow(u.pages[i],i==selected?SW_SHOW:SW_HIDE);}
 void refreshPalette(UI& u){
  auto palette=colors(), borders=palette;borders.insert(borders.begin(),L"기본값");
@@ -76,6 +95,6 @@ LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
   ctrl(w,L"BUTTON",L"저장",BS_DEFPUSHBUTTON|WS_TABSTOP,445,465,80,30,IDOK);ctrl(w,L"BUTTON",L"닫기",WS_TABSTOP,535,465,80,30,IDCANCEL);fill(*u);tabs(*u,0);return 0;
  }
  if(msg==WM_NOTIFY&&u&&((NMHDR*)lp)->hwndFrom==u->tab&&((NMHDR*)lp)->code==TCN_SELCHANGE){tabs(*u,TabCtrl_GetCurSel(u->tab));return 0;}
- if(msg==WM_COMMAND&&u){try{int id=LOWORD(wp);if(id==IDOK){save(*u);DestroyWindow(w);}else if(id==IDCANCEL)DestroyWindow(w);else if(id==300&&HIWORD(wp)==LBN_SELCHANGE){int i=(int)SendMessage(u->palette,LB_GETCURSEL,0,0);auto& v=styleLibrary[L"palette"].arr;if(i>=0&&(size_t)i<v.size()){auto& c=v[i];SetWindowTextW(u->nameColor,c.get(L"name").text().c_str());auto& a=c.get(L"rgb").arr;if(a.size()==3)SetWindowTextW(u->rgb,(a[0].text()+L","+a[1].text()+L","+a[2].text()).c_str());SetWindowTextW(u->purpose,c.get(L"purpose").text().c_str());}}else if(id==301){auto name=text(u->nameColor),value=text(u->rgb);int r,g,b;if(name.empty()||swscanf_s(value.c_str(),L"%d,%d,%d",&r,&g,&b)!=3||r<0||r>255||g<0||g>255||b<0||b>255)throw std::runtime_error("Enter a name and RGB values (0-255)");Json item;item[L"name"]=Json::str(name);item[L"rgb"].type=Json::Array;item[L"rgb"].arr={Json::num(r),Json::num(g),Json::num(b)};item[L"purpose"]=Json::str(text(u->purpose));auto& a=styleLibrary[L"palette"].arr;bool found=false;for(auto& x:a)if(x.get(L"name").text()==name){x=item;found=true;break;}if(!found)a.push_back(item);refreshPalette(*u);}else if(id==302){int i=(int)SendMessage(u->palette,LB_GETCURSEL,0,0);auto& a=styleLibrary[L"palette"].arr;if(i>=0&&(size_t)i<a.size()){auto name=a[i].get(L"name").text();bool used=dump(library).find(quote(name))!=std::wstring::npos||dump(styleLibrary.get(L"line_presets")).find(quote(name))!=std::wstring::npos||text(u->titleFill)==name||text(u->titleText)==name;for(HWND h:u->lineColor)used=used||text(h)==name;for(HWND h:u->edgeColor)used=used||text(h)==name;if(used)throw std::runtime_error("Color is in use by a preset");a.erase(a.begin()+i);}refreshPalette(*u);}}catch(const std::exception& e){MessageBoxA(w,e.what(),"BUFS",MB_OK|MB_ICONERROR);}return 0;}
+ if(msg==WM_COMMAND&&u){try{int id=LOWORD(wp);if(id==IDOK){save(*u);DestroyWindow(w);}else if(id==IDCANCEL)DestroyWindow(w);else if(id==300&&HIWORD(wp)==LBN_SELCHANGE){int i=(int)SendMessage(u->palette,LB_GETCURSEL,0,0);auto& v=styleLibrary[L"palette"].arr;if(i>=0&&(size_t)i<v.size()){auto& c=v[i];SetWindowTextW(u->nameColor,c.get(L"name").text().c_str());auto& a=c.get(L"rgb").arr;if(a.size()==3)SetWindowTextW(u->rgb,(a[0].text()+L","+a[1].text()+L","+a[2].text()).c_str());SetWindowTextW(u->purpose,c.get(L"purpose").text().c_str());}}else if(id==301){auto name=text(u->nameColor),value=text(u->rgb);int r,g,b;if(name.empty()||swscanf_s(value.c_str(),L"%d,%d,%d",&r,&g,&b)!=3||r<0||r>255||g<0||g>255||b<0||b>255)throw std::runtime_error("Enter a name and RGB values (0-255)");Json item;item[L"name"]=Json::str(name);item[L"rgb"].type=Json::Array;item[L"rgb"].arr={Json::num(r),Json::num(g),Json::num(b)};item[L"purpose"]=Json::str(text(u->purpose));auto& a=styleLibrary[L"palette"].arr;bool found=false;for(auto& x:a)if(x.get(L"name").text()==name){x=item;found=true;break;}if(!found)a.push_back(item);refreshPalette(*u);}else if(id==302){int i=(int)SendMessage(u->palette,LB_GETCURSEL,0,0);auto& a=styleLibrary[L"palette"].arr;if(i>=0&&(size_t)i<a.size()){auto name=a[i].get(L"name").text();if(colorInUse(*u,name))throw std::runtime_error("Color is in use by a preset");a.erase(a.begin()+i);}refreshPalette(*u);}}catch(const std::exception& e){MessageBoxA(w,e.what(),"BUFS",MB_OK|MB_ICONERROR);}return 0;}
  if(msg==WM_CLOSE){DestroyWindow(w);return 0;}return DefWindowProcW(w,msg,wp,lp);
 }
