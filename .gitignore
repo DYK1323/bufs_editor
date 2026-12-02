@@ -26,6 +26,8 @@ bufs/test-output/
 build/
 dist/
 site/
+bufs/native-addon/release*/
+/release-v2/
 
 # Local/reference-only Hancom API materials
 HancomDev/
